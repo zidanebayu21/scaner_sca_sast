@@ -136,7 +136,7 @@ createApp({
       wa: { list: [], q: '', chat: '', kind: '', dir: '', from: '', to: '', page: 300, msg: '', err: '', paste: '' },
       gl: { sources: [], commits: [], order: {}, binfo: {}, leak: {}, leakVer: 0, leakShow: false, leakSev: '', branch: '', zoom: 0, q: '', author: '', project: '', merge: 'all', from: '', to: '', heat: null, dateKind: 'a', view: 'list', page: 300, sel: null, files: null, filesBusy: false, busy: false, prog: '', err: '', msg: '', paste: '', pasteName: '', over: false, max: 20000, repNoMerge: true, copied: false },
       clock: { q: '', pins: [], now: Date.now(), live: true, fixedMs: null, base: 'mine', ts: '', copied: false, mini: false, mnow: Date.now() },
-      colab: { sonarUrl: COLAB_SONAR_URL, paste: '', url: '', token: '', key: '', copied: '', aiNotebook: COLAB_AI_URL, aiNotebookV2: COLAB_AI_V2_URL, web: { db: { nb: COLAB_DBEAVER_URL, url: '' }, zap: { nb: COLAB_ZAP_URL, url: '' } },
+      colab: { sonarUrl: COLAB_SONAR_URL, paste: '', url: '', token: '', key: '', copied: '', aiNotebook: COLAB_AI_URL, aiNotebookV2: COLAB_AI_V2_URL, agent: 'qwen', agentCopied: '', web: { db: { nb: COLAB_DBEAVER_URL, url: '' }, zap: { nb: COLAB_ZAP_URL, url: '' } },
         ai: { url: '', key: '', model: '', msg: '', err: '', q: '', msgs: [], busy: false } },
       ping: { targets: [], collapsed: {}, form: { name: '', url: '', group: '', interval: 10, timeout: 5000, expect: 'any', method: 'GET' }, editId: null, bulk: '', bulkGroup: '', bulkInterval: 10, filter: 'all', q: '', selId: null, sound: true, alarmDown: false, notif: false, running: true, tick: 0, now: Date.now(), alarm: null, err: '', msg: '', mixedOk: location.protocol !== 'https:', mixedTesting: false, mixedAt: 0, dlBusy: false },
       swag: { url: '', text: '', over: false, busy: false, err: '', msg: '', model: null, src: '', baseUrl: '', token: '', tags: {}, fmt: 'pm', copied: false, scriptCopied: false },
@@ -178,6 +178,28 @@ createApp({
       return {
         ps: `$env:SONAR_TOKEN = "${token}"; sonar-scanner "-Dsonar.host.url=${url}"` + (key ? ` "-Dsonar.projectKey=${key}"` : ''),
         sh: `SONAR_TOKEN="${token}" sonar-scanner -Dsonar.host.url=${url}` + (key ? ` -Dsonar.projectKey=${key}` : '')
+      };
+    },
+    // Skrip siap salin untuk menjalankan agent CLI di folder aktif dengan model di Colab. Nilai disisipkan ke perintah shell,
+    // jadi dibatasi allowlist (https + karakter aman) agar input yang disusupi tidak bisa menyuntikkan perintah (OWASP ASVS V5.3.8, CWE-78); key hanya di memori halaman dan env sesi.
+    aiAgentCmd() {
+      const ai = this.colab.ai;
+      let base = '<BASE_URL>';
+      try { const u = new URL(ai.url.trim()); if (u.protocol === 'https:') base = u.origin + '/v1'; } catch { /* URL belum valid: pakai penanda */ }
+      const safe = (v, re, ph) => re.test(v) ? v : ph;
+      const key = safe(ai.key.trim(), /^[\w.-]+$/, '<API_KEY>'), model = safe(ai.model, /^[\w.:/-]+$/, '<MODEL>');
+      const install = (bin, pkg) => ({ ps: `if (-not (Get-Command ${bin} -ErrorAction SilentlyContinue)) { ${pkg} }; `, sh: `command -v ${bin} >/dev/null || ${pkg}; ` });
+      const q = install('qwen', 'npm i -g @qwen-code/qwen-code'), x = install('codex', 'npm i -g @openai/codex'), a = install('aider', 'python -m pip install aider-chat');
+      // Codex membaca provider kustom lewat -c (nilai TOML); di PowerShell tanda kutip dalam harus di-escape \"
+      const cx = (e) => ['model_provider=colab', `model_providers.colab.name=${e}colab${e}`, `model_providers.colab.base_url=${e}${base}${e}`,
+        `model_providers.colab.env_key=${e}COLAB_AI_KEY${e}`, `model_providers.colab.wire_api=${e}responses${e}`, `model=${e}${model}${e}`]
+        .map(s => (s.includes('=') && s.includes(e) ? `-c '${s}'` : `-c ${s}`)).join(' ');
+      return {
+        qwen: { ps: `${q.ps}$env:OPENAI_BASE_URL = "${base}"; $env:OPENAI_API_KEY = "${key}"; $env:OPENAI_MODEL = "${model}"; qwen`,
+          sh: `${q.sh}OPENAI_BASE_URL="${base}" OPENAI_API_KEY="${key}" OPENAI_MODEL="${model}" qwen` },
+        codex: { ps: `${x.ps}$env:COLAB_AI_KEY = "${key}"; codex ${cx('\\"')}`, sh: `${x.sh}COLAB_AI_KEY="${key}" codex ${cx('"')}` },
+        aider: { ps: `${a.ps}$env:OPENAI_API_BASE = "${base}"; $env:OPENAI_API_KEY = "${key}"; aider --model openai/${model}`,
+          sh: `${a.sh}OPENAI_API_BASE="${base}" OPENAI_API_KEY="${key}" aider --model openai/${model}` }
       };
     },
     // Link tool web Colab (DBeaver Web / ZAP Web) dari output notebook; hanya https agar tidak bisa disisipi javascript:/data: URL (OWASP ASVS V5.1.5).
@@ -2498,6 +2520,9 @@ createApp({
     },
     colabCopy(kind) {
       navigator.clipboard.writeText(this.colabCmd[kind]).then(() => { this.colab.copied = kind; setTimeout(() => { this.colab.copied = ''; }, 1500); });
+    },
+    agentCopy(kind) {
+      navigator.clipboard.writeText(this.aiAgentCmd[this.colab.agent][kind]).then(() => { this.colab.agentCopied = kind; setTimeout(() => { this.colab.agentCopied = ''; }, 1500); });
     },
     // ---- Colab Server: tanya kode ke LLM di notebook Colab (gateway OpenAI-compatible + API key)
     // Link dari notebook: ?tab=colab#ai=<url>&key=<key>; fragment tidak terkirim ke server dan langsung dihapus dari URL.
