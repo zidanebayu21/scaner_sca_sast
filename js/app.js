@@ -195,8 +195,9 @@ createApp({
         `model_providers.colab.env_key=${e}COLAB_AI_KEY${e}`, `model_providers.colab.wire_api=${e}responses${e}`, `model=${e}${model}${e}`]
         .map(s => (s.includes('=') && s.includes(e) ? `-c '${s}'` : `-c ${s}`)).join(' ');
       return {
-        qwen: { ps: `${q.ps}$env:OPENAI_BASE_URL = "${base}"; $env:OPENAI_API_KEY = "${key}"; $env:OPENAI_MODEL = "${model}"; qwen`,
-          sh: `${q.sh}OPENAI_BASE_URL="${base}" OPENAI_API_KEY="${key}" OPENAI_MODEL="${model}" qwen` },
+        // Flag CLI (bukan env) agar mengalahkan ~/.qwen/settings.json (security.auth, model.name) yang sudah ada dari setup lain
+        qwen: { ps: `${q.ps}qwen --auth-type openai --openai-base-url "${base}" --openai-api-key "${key}" -m "${model}"`,
+          sh: `${q.sh}qwen --auth-type openai --openai-base-url "${base}" --openai-api-key "${key}" -m "${model}"` },
         codex: { ps: `${x.ps}$env:COLAB_AI_KEY = "${key}"; codex ${cx('\\"')}`, sh: `${x.sh}COLAB_AI_KEY="${key}" codex ${cx('"')}` },
         aider: { ps: `${a.ps}$env:OPENAI_API_BASE = "${base}"; $env:OPENAI_API_KEY = "${key}"; aider --model openai/${model}`,
           sh: `${a.sh}OPENAI_API_BASE="${base}" OPENAI_API_KEY="${key}" aider --model openai/${model}` }
